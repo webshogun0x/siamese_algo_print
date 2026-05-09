@@ -1,0 +1,68 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+bin/
+include/
+share/
+
+# Conda
+.conda/
+conda-bld/
+
+# Data and Logs (Sensitive)
+data/fingerprints/*
+data/logs/*
+data/admin/*
+!data/fingerprints/.gitkeep
+!data/logs/.gitkeep
+!data/admin/.gitkeep
+data/
+
+# Reports
+reports/*.pdf
+reports/*.csv
+reports/
+!reports/.gitkeep
+
+# Project specific
+assets/
+!assets/.gitkeep
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+GEMINI.md
