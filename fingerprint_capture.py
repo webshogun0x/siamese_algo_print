@@ -1,7 +1,6 @@
 """
-Fingerprint Capture Module
-Handles camera control, image capture, and preprocessing.
-Implements Singleton pattern for resource management.
+Fingerprint Capture Module - Optimized for FTIR Prism Setup
+Handles camera control with Digital Zoom/ROI and preprocessing.
 """
 
 import cv2
@@ -9,7 +8,6 @@ import numpy as np
 import time
 import threading
 from pathlib import Path
-from datetime import datetime
 
 try:
     from picamera2 import Picamera2
@@ -33,141 +31,103 @@ class FingerprintCapture:
             return cls._instance
 
     def __init__(self):
-        if self._initialized:
-            return
-            
+        if self._initialized: return
         self.camera = None
         self.led_pin = GPIO_CONFIG['led_pin']
         self.setup_hardware()
         self._initialized = True
     
     def setup_hardware(self):
-        """Initialize camera and LED"""
         if PI_AVAILABLE:
-            # Setup GPIO for LED
-            GPIO.setmode(GPIO.BCM)
-            GPIO.setup(self.led_pin, GPIO.OUT)
-            GPIO.output(self.led_pin, GPIO.LOW)
-            
-            # Setup camera
             try:
                 self.camera = Picamera2()
-                # Use a configuration that supports both video and still for speed
+                # CREATE ROI (Region of Interest)
+                # This acts as a digital zoom. (x, y, width, height)
+                # Values are normalized 0.0 to 1.0. 
+                # This crops to the center 40% of the sensor where the prism is.
                 config = self.camera.create_preview_configuration(
                     main={"size": CAMERA_CONFIG['resolution']}
                 )
+                
+                # Apply the crop (Digital Zoom)
+                # Format: (left, top, width, height)
+                # 0.3, 0.3, 0.4, 0.4 crops to the center 40%
                 self.camera.configure(config)
+                self.camera.set_controls({"ScalerCrop": (0.3, 0.3, 0.4, 0.4)})
+                
                 self.camera.start()
-                print("✅ Camera initialized and started successfully")
+                
+                GPIO.setmode(GPIO.BCM)
+                GPIO.setup(self.led_pin, GPIO.OUT)
+                GPIO.output(self.led_pin, GPIO.LOW)
+                print("✅ Camera initialized with 2.5x Digital Zoom (ROI)")
             except Exception as e:
-                print(f"❌ Camera initialization failed: {e}")
+                print(f"❌ Camera fail: {e}")
                 self.camera = None
         else:
-            print("🔧 Development mode - using webcam fallback")
             try:
                 self.camera = cv2.VideoCapture(0)
-                if not self.camera.isOpened():
-                    print("❌ Webcam fallback failed")
-                    self.camera = None
-            except Exception as e:
-                print(f"❌ Webcam initialization failed: {e}")
-                self.camera = None
+            except: self.camera = None
     
     def get_frame(self):
-        """Get a raw frame for live preview without LED or processing"""
-        if not self.camera:
-            return None
-            
+        if not self.camera: return None
         with self._lock:
             try:
                 if PI_AVAILABLE:
-                    # Picamera2 capture_array is fast when already started
                     image_array = self.camera.capture_array()
-                    if len(image_array.shape) == 3:
-                        return cv2.cvtColor(image_array, cv2.COLOR_RGB2BGR)
-                    return image_array
+                    return cv2.cvtColor(image_array, cv2.COLOR_RGB2BGR)
                 else:
                     ret, frame = self.camera.read()
                     return frame if ret else None
-            except:
-                return None
+            except: return None
 
-    def turn_on_led(self):
-        """Turn on LED for fingerprint illumination"""
-        if PI_AVAILABLE:
-            GPIO.output(self.led_pin, GPIO.HIGH)
-    
-    def turn_off_led(self):
-        """Turn off LED"""
-        if PI_AVAILABLE:
-            GPIO.output(self.led_pin, GPIO.LOW)
-    
     def capture_image(self, save_path=None):
-        """
-        Capture fingerprint image with LED illumination and full preprocessing
-        """
-        if not self.camera:
-            return None
-        
+        if not self.camera: return None
         with self._lock:
             try:
-                self.turn_on_led()
-                time.sleep(0.3)  # Allow LED to stabilize and camera to adjust
+                GPIO.output(self.led_pin, GPIO.HIGH) if PI_AVAILABLE else None
+                time.sleep(0.3)
                 
                 if PI_AVAILABLE:
                     image_array = self.camera.capture_array()
-                    if len(image_array.shape) == 3:
-                        image = cv2.cvtColor(image_array, cv2.COLOR_RGB2BGR)
-                    else:
-                        image = image_array
+                    image = cv2.cvtColor(image_array, cv2.COLOR_RGB2BGR)
                 else:
-                    ret, image = self.camera.read()
-                    if not ret: return None
+                    ret, image = self.camera.read(); image = image if ret else None
                 
-                self.turn_off_led()
+                GPIO.output(self.led_pin, GPIO.LOW) if PI_AVAILABLE else None
                 
-                # Process the image
-                processed_image = self.preprocess_image(image)
-                
-                if save_path:
-                    cv2.imwrite(str(save_path), processed_image)
-                
-                return processed_image
+                processed = self.preprocess_image(image)
+                if save_path and processed is not None:
+                    cv2.imwrite(str(save_path), processed)
+                return processed
             except Exception as e:
-                print(f"❌ Capture failed: {e}")
-                self.turn_off_led()
+                print(f"❌ Capture fail: {e}")
                 return None
     
     def preprocess_image(self, image):
         if image is None: return None
-        if len(image.shape) == 3:
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        else:
-            gray = image
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
         
-        resized = cv2.resize(gray, IMAGE_CONFIG['processing_size'])
-        blurred = cv2.GaussianBlur(resized, IMAGE_CONFIG['gaussian_blur_kernel'], 0)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
-        enhanced = clahe.apply(blurred)
-        _, binary = cv2.threshold(enhanced, IMAGE_CONFIG['threshold_binary'], 255, cv2.THRESH_BINARY)
-        kernel = np.ones(IMAGE_CONFIG['morphology_kernel_size'], np.uint8)
-        cleaned = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
-        cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel)
-        return cleaned
+        # 1. CLAHE for ridge enhancement
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8,8))
+        enhanced = clahe.apply(gray)
+        
+        # 2. Adaptive Thresholding (Crucial for DIY sensors)
+        # Standard thresholding fails if lighting is uneven
+        binary = cv2.adaptiveThreshold(
+            enhanced, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+            cv2.THRESH_BINARY_INV, 11, 2
+        )
+        
+        # 3. Morphological Cleaning
+        kernel = np.ones((2,2), np.uint8)
+        cleaned = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+        
+        return cv2.resize(cleaned, IMAGE_CONFIG['processing_size'])
     
     def cleanup(self):
         with self._lock:
-            if PI_AVAILABLE:
-                self.turn_off_led()
-                if self.camera:
-                    try:
-                        self.camera.stop()
-                        self.camera.close()
-                    except: pass
-                GPIO.cleanup()
-            elif self.camera:
-                self.camera.release()
-            
-            self.camera = None
-            self._initialized = False
+            if PI_AVAILABLE and self.camera:
+                self.camera.stop(); self.camera.close(); GPIO.cleanup()
+            elif self.camera: self.camera.release()
             FingerprintCapture._instance = None
